@@ -103,6 +103,8 @@ export default {
     id: 'ID',
     apiKey: 'API Key',
     group: 'Group',
+    owner: 'Owner',
+    ownerUserId: 'User #{id}',
     currentConcurrency: 'Current Concurrency',
     noGroup: 'No group',
     searchGroup: 'Search groups...',

@@ -358,3 +358,16 @@ func getAdminIDFromContext(c *gin.Context) int64 {
 	}
 	return subject.UserID
 }
+
+// panelRoleRank 面板权限级别：user(0) < privileged_user(1) < admin(2)。
+// 用于判断角色变更是否构成权限提升（需 step-up 2FA）。
+func panelRoleRank(role string) int {
+	switch role {
+	case service.RoleAdmin:
+		return 2
+	case service.RolePrivilegedUser:
+		return 1
+	default:
+		return 0
+	}
+}

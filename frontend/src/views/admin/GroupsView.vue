@@ -2069,6 +2069,34 @@
           </button>
         </div>
         </template>
+
+        <!-- 图片生成权限开关：simple 模式下也可见（计费/倍率字段仍隐藏） -->
+        <div
+          v-if="authStore.isSimpleMode && supportsImagePricingPlatform(createForm.platform)"
+          class="border-t pt-4"
+        >
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              v-model="createForm.allow_image_generation"
+              type="checkbox"
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            {{ t(imagePricingI18nKey(createForm.platform, "allowImageGeneration")) }}
+          </label>
+          <div
+            v-if="createForm.platform === 'gemini' && createForm.allow_image_generation"
+            class="mt-3 border-t border-dashed border-gray-200 pt-3 dark:border-dark-700"
+          >
+            <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="createForm.allow_batch_image_generation"
+                type="checkbox"
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              {{ t("admin.groups.imagePricing.allowBatchImageGeneration") }}
+            </label>
+          </div>
+        </div>
       </form>
 
       <template #footer>
@@ -3718,6 +3746,34 @@
           </button>
         </div>
         </template>
+
+        <!-- 图片生成权限开关：simple 模式下也可见（计费/倍率字段仍隐藏） -->
+        <div
+          v-if="authStore.isSimpleMode && supportsImagePricingPlatform(editForm.platform)"
+          class="border-t pt-4"
+        >
+          <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              v-model="editForm.allow_image_generation"
+              type="checkbox"
+              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            {{ t(imagePricingI18nKey(editForm.platform, "allowImageGeneration")) }}
+          </label>
+          <div
+            v-if="editForm.platform === 'gemini' && editForm.allow_image_generation"
+            class="mt-3 border-t border-dashed border-gray-200 pt-3 dark:border-dark-700"
+          >
+            <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+              <input
+                v-model="editForm.allow_batch_image_generation"
+                type="checkbox"
+                class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              />
+              {{ t("admin.groups.imagePricing.allowBatchImageGeneration") }}
+            </label>
+          </div>
+        </div>
       </form>
 
       <template #footer>
@@ -6030,6 +6086,9 @@ const handleCreateGroup = async () => {
           description: createForm.description,
           i18n: createForm.i18n,
           platform: createForm.platform,
+          // 权限开关（非计费配置）在 simple 模式下同样提交
+          allow_image_generation: createForm.allow_image_generation,
+          allow_batch_image_generation: createForm.allow_batch_image_generation,
         }
       : requestData;
     await adminAPI.groups.create(payload);
@@ -6387,6 +6446,9 @@ const handleUpdateGroup = async () => {
           name: editForm.name,
           description: editForm.description,
           i18n: editForm.i18n,
+          // 权限开关（非计费配置）在 simple 模式下同样提交
+          allow_image_generation: editForm.allow_image_generation,
+          allow_batch_image_generation: editForm.allow_batch_image_generation,
         }
       : payload;
     await adminAPI.groups.update(editingGroup.value.id, requestData);

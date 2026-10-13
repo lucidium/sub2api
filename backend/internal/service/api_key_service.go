@@ -102,6 +102,8 @@ type APIKeyRepository interface {
 	DeleteWithAudit(ctx context.Context, id int64) error
 
 	ListByUserID(ctx context.Context, userID int64, params pagination.PaginationParams, filters APIKeyListFilters) ([]APIKey, *pagination.PaginationResult, error)
+	// ListAll 跨用户列出全部 API Key（管理端列表用）
+	ListAll(ctx context.Context, params pagination.PaginationParams, filters APIKeyListFilters) ([]APIKey, *pagination.PaginationResult, error)
 	VerifyOwnership(ctx context.Context, userID int64, apiKeyIDs []int64) ([]int64, error)
 	CountByUserID(ctx context.Context, userID int64) (int64, error)
 	ExistsByKey(ctx context.Context, key string) (bool, error)
@@ -126,6 +128,11 @@ type APIKeyRepository interface {
 
 type apiKeyAllByUserIDLister interface {
 	ListAllByUserID(ctx context.Context, userID int64, filters APIKeyListFilters) ([]APIKey, error)
+}
+
+// apiKeyAllLister 是可选能力接口：不分页拉取跨用户的全部 Key（current_concurrency 排序路径）。
+type apiKeyAllLister interface {
+	ListAllUnpaginated(ctx context.Context, filters APIKeyListFilters) ([]APIKey, error)
 }
 
 // APIKeyRateLimitData holds rate limit usage and window state for an API key.
@@ -630,6 +637,35 @@ func (s *APIKeyService) listByCurrentConcurrency(ctx context.Context, userID int
 
 func normalizedAPIKeySortBy(sortBy string) string {
 	return strings.ToLower(strings.TrimSpace(sortBy))
+}
+
+// ListAll 跨用户列出全部 API Key（管理端专用：管理员可在密钥页看到并管理所有用户的 Key）。
+func (s *APIKeyService) ListAll(ctx context.Context, params pagination.PaginationParams, filters APIKeyListFilters) ([]APIKey, *pagination.PaginationResult, error) {
+	if normalizedAPIKeySortBy(params.SortBy) == apiKeySortCurrentConcurrency {
+		return s.listAllByCurrentConcurrency(ctx, params, filters)
+	}
+
+	keys, pagination, err := s.apiKeyRepo.ListAll(ctx, params, filters)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list all api keys: %w", err)
+	}
+	s.fillCurrentConcurrency(ctx, keys)
+	return keys, pagination, nil
+}
+
+func (s *APIKeyService) listAllByCurrentConcurrency(ctx context.Context, params pagination.PaginationParams, filters APIKeyListFilters) ([]APIKey, *pagination.PaginationResult, error) {
+	repo, ok := s.apiKeyRepo.(apiKeyAllLister)
+	if !ok {
+		return nil, nil, fmt.Errorf("list all api keys by current concurrency: repository does not support unpaginated API key listing")
+	}
+
+	keys, err := repo.ListAllUnpaginated(ctx, filters)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list all api keys: %w", err)
+	}
+	s.fillCurrentConcurrency(ctx, keys)
+	sortAPIKeysByCurrentConcurrency(keys, params.NormalizedSortOrder(pagination.SortOrderDesc))
+	return paginateAPIKeys(keys, params), apiKeyPaginationResult(int64(len(keys)), params), nil
 }
 
 func sortAPIKeysByCurrentConcurrency(keys []APIKey, sortOrder string) {

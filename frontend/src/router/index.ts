@@ -820,9 +820,10 @@ router.beforeEach(async (to, _from, next) => {
   if (!requiresAuth) {
     // If already authenticated and trying to access login/register, redirect to appropriate dashboard
     if (authStore.isAuthenticated && (to.path === '/login' || to.path === '/register')) {
-      // In backend mode, non-admin users should NOT be redirected away from login
-      // (they are blocked from all protected routes, so redirecting would cause a loop)
-      if (appStore.backendModeEnabled && !authStore.isAdmin) {
+      // In backend mode, regular users should NOT be redirected away from login
+      // (they are blocked from all protected routes, so redirecting would cause a loop).
+      // Privileged users CAN access protected routes, so they still get redirected.
+      if (appStore.backendModeEnabled && !authStore.canAccessAdmin) {
         next()
         return
       }
@@ -855,8 +856,8 @@ router.beforeEach(async (to, _from, next) => {
         next({ path: '/login', query: { redirect: to.fullPath } })
         return
       }
-      // Backend mode:登录的非管理员也不可见(匿名由下方公共拦截处理,广场不在白名单)
-      if (appStore.backendModeEnabled && authStore.isAuthenticated && !authStore.isAdmin) {
+      // Backend mode:登录的普通用户也不可见(匿名由下方公共拦截处理,广场不在白名单);特权用户可见
+      if (appStore.backendModeEnabled && authStore.isAuthenticated && !authStore.canAccessAdmin) {
         next('/login')
         return
       }
@@ -883,9 +884,9 @@ router.beforeEach(async (to, _from, next) => {
     return
   }
 
-  // Check admin requirement
-  if (requiresAdmin && !authStore.isAdmin) {
-    // User is authenticated but not admin, redirect to user dashboard
+  // Check admin requirement (admin panel is reachable by admin and privileged_user)
+  if (requiresAdmin && !authStore.canAccessAdmin) {
+    // User is authenticated but not allowed into the admin panel, redirect to user dashboard
     next('/dashboard')
     return
   }
@@ -923,7 +924,7 @@ router.beforeEach(async (to, _from, next) => {
     appStore.publicSettingsLoaded &&
     appStore.cachedPublicSettings?.payment_enabled === false
   ) {
-    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    next(authStore.canAccessAdmin ? '/admin/dashboard' : '/dashboard')
     return
   }
 
@@ -942,7 +943,7 @@ router.beforeEach(async (to, _from, next) => {
     appStore.publicSettingsLoaded &&
     appStore.cachedPublicSettings?.subscription_enabled === false
   ) {
-    next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+    next(authStore.canAccessAdmin ? '/admin/dashboard' : '/dashboard')
     return
   }
 
@@ -957,14 +958,14 @@ router.beforeEach(async (to, _from, next) => {
 
     if (restrictedPaths.some((path) => to.path.startsWith(path))) {
       // 简易模式下访问受限页面,重定向到仪表板
-      next(authStore.isAdmin ? '/admin/dashboard' : '/dashboard')
+      next(authStore.canAccessAdmin ? '/admin/dashboard' : '/dashboard')
       return
     }
   }
 
-  // Backend mode: admin gets full access, non-admin blocked
+  // Backend mode: admin/privileged_user get full access, regular users blocked
   if (appStore.backendModeEnabled) {
-    if (authStore.isAuthenticated && authStore.isAdmin) {
+    if (authStore.isAuthenticated && authStore.canAccessAdmin) {
       next()
       return
     }

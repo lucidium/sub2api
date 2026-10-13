@@ -92,6 +92,12 @@ vi.mock('@/stores/onboarding', () => ({
   }),
 }))
 
+const authStoreState = vi.hoisted(() => ({ isAdmin: false }))
+
+vi.mock('@/stores/auth', () => ({
+  useAuthStore: () => authStoreState,
+}))
+
 vi.mock('@/composables/useClipboard', () => ({
   useClipboard: () => ({
     copyToClipboard,
@@ -352,6 +358,17 @@ describe('user KeysView column settings', () => {
     expect(visibleColumnKeys(wrapper)).not.toContain('last_used_at')
     expect(visibleColumnKeys(wrapper)).not.toContain('last_used_ip')
     expect(visibleColumnKeys(wrapper)).not.toContain('id')
+    expect(visibleColumnKeys(wrapper)).not.toContain('owner')
+  })
+
+  it('shows the owner column for admins only', async () => {
+    authStoreState.isAdmin = true
+    try {
+      const wrapper = await mountView()
+      expect(visibleColumnKeys(wrapper)).toContain('owner')
+    } finally {
+      authStoreState.isAdmin = false
+    }
   })
 
   it('opens bulk editing with only selected visible keys', async () => {

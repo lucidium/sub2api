@@ -13,7 +13,11 @@ const (
 // Role constants
 const (
 	RoleAdmin = "admin"
-	RoleUser  = "user"
+	// RolePrivilegedUser 是受信任的特权用户：可进入管理面板，
+	// 但只能查看/管理自己名下（owner_user_id = 自身）的账号、分组与 API Key。
+	// 完整管理员权限仍仅由 RoleAdmin 拥有。
+	RolePrivilegedUser = "privileged_user"
+	RoleUser           = "user"
 )
 
 // Platform constants

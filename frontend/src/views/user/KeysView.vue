@@ -154,6 +154,15 @@
             </div>
           </template>
 
+          <template v-if="isAdminUser" #cell-owner="{ row }">
+            <span
+              class="text-sm text-gray-600 dark:text-gray-300"
+              :title="row.user?.email || t('keys.ownerUserId', { id: row.user_id })"
+            >
+              {{ row.user?.email || t('keys.ownerUserId', { id: row.user_id }) }}
+            </span>
+          </template>
+
           <template #cell-group="{ row }">
             <div class="group/dropdown relative">
               <button
@@ -1203,6 +1212,7 @@
 	import { useI18n } from 'vue-i18n'
 	import { useAppStore } from '@/stores/app'
 	import { useOnboardingStore } from '@/stores/onboarding'
+	import { useAuthStore } from '@/stores/auth'
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
@@ -1260,23 +1270,33 @@ interface GroupOption {
 
 const appStore = useAppStore()
 const onboardingStore = useOnboardingStore()
+const authStore = useAuthStore()
 const { copyToClipboard: clipboardCopy } = useClipboard()
 
-const allColumns = computed<Column[]>(() => [
-  { key: 'name', label: t('common.name'), sortable: true },
-  { key: 'id', label: t('keys.id'), sortable: true },
-  { key: 'key', label: t('keys.apiKey'), sortable: false },
-  { key: 'group', label: t('keys.group'), sortable: true },
-  { key: 'current_concurrency', label: t('keys.currentConcurrency'), sortable: true },
-  { key: 'usage', label: t('keys.usage'), sortable: false },
-  { key: 'rate_limit', label: t('keys.rateLimitColumn'), sortable: false },
-  { key: 'expires_at', label: t('keys.expiresAt'), sortable: true },
-  { key: 'status', label: t('common.status'), sortable: true },
-  { key: 'last_used_at', label: t('keys.lastUsedAt'), sortable: true },
-  { key: 'last_used_ip', label: t('keys.lastUsedIP'), sortable: false },
-  { key: 'created_at', label: t('keys.created'), sortable: true },
-  { key: 'actions', label: t('common.actions'), sortable: false }
-])
+// 管理员在密钥页可看到并管理全部用户的 Key（后端对 admin 放开 /keys 范围）。
+const isAdminUser = computed(() => authStore.isAdmin)
+
+const allColumns = computed<Column[]>(() => {
+  const cols: Column[] = [
+    { key: 'name', label: t('common.name'), sortable: true },
+    { key: 'id', label: t('keys.id'), sortable: true },
+    { key: 'key', label: t('keys.apiKey'), sortable: false },
+    { key: 'group', label: t('keys.group'), sortable: true },
+    { key: 'current_concurrency', label: t('keys.currentConcurrency'), sortable: true },
+    { key: 'usage', label: t('keys.usage'), sortable: false },
+    { key: 'rate_limit', label: t('keys.rateLimitColumn'), sortable: false },
+    { key: 'expires_at', label: t('keys.expiresAt'), sortable: true },
+    { key: 'status', label: t('common.status'), sortable: true },
+    { key: 'last_used_at', label: t('keys.lastUsedAt'), sortable: true },
+    { key: 'last_used_ip', label: t('keys.lastUsedIP'), sortable: false },
+    { key: 'created_at', label: t('keys.created'), sortable: true },
+    { key: 'actions', label: t('common.actions'), sortable: false }
+  ]
+  if (isAdminUser.value) {
+    cols.splice(1, 0, { key: 'owner', label: t('keys.owner'), sortable: false })
+  }
+  return cols
+})
 
 const ALWAYS_VISIBLE_COLUMNS = new Set(['name', 'actions'])
 const DEFAULT_HIDDEN_COLUMNS = ['id', 'rate_limit', 'last_used_at', 'last_used_ip']

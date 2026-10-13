@@ -35,6 +35,10 @@ type Group struct {
 	// an already committed one-click copy. It must never be mapped to API DTOs.
 	DuplicateOperationID string
 
+	// OwnerUserID 特权用户（privileged_user）自助管理时的分组归属；
+	// nil = 平台公共分组（仅完整管理员可见/可管理）。
+	OwnerUserID *int64
+
 	SubscriptionType    string
 	DailyLimitUSD       *float64
 	WeeklyLimitUSD      *float64

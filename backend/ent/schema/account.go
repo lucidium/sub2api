@@ -201,6 +201,10 @@ func (Account) Fields() []ent.Field {
 			Comment("Parent account id for a linked spark shadow (NULL = normal)."),
 		field.Enum("quota_dimension").Values("global", "spark").Default("global").
 			Comment("'global' (default) or 'spark' (shadow reads codex_bengalfox)."),
+		// owner_user_id: 特权用户（privileged_user）场景下的账号归属。
+		// NULL = 平台公共账号（仅完整管理员可见/可管理）。
+		field.Int64("owner_user_id").Optional().Nillable().
+			Comment("Owning user id for privileged_user self-service management; NULL = platform account."),
 	}
 }
 
@@ -249,5 +253,6 @@ func (Account) Indexes() []ent.Index {
 		index.Fields("priority", "status"),
 		index.Fields("deleted_at"), // 软删除查询优化
 		index.Fields("parent_account_id"),
+		index.Fields("owner_user_id"), // 特权用户按归属过滤
 	}
 }

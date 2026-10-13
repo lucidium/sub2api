@@ -432,8 +432,8 @@ func (r *apiKeyRepository) deleteWithTombstone(ctx context.Context, exec *dbent.
 	return nil
 }
 
-func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
-	q := r.activeQuery().Where(apikey.UserIDEQ(userID))
+func (r *apiKeyRepository) apiKeyListQuery(filters service.APIKeyListFilters) *dbent.APIKeyQuery {
+	q := r.activeQuery()
 
 	if filters.Search != "" {
 		q = q.Where(apikey.Or(
@@ -453,6 +453,10 @@ func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service
 	}
 
 	return q
+}
+
+func (r *apiKeyRepository) apiKeyListByUserIDQuery(userID int64, filters service.APIKeyListFilters) *dbent.APIKeyQuery {
+	return r.apiKeyListQuery(filters).Where(apikey.UserIDEQ(userID))
 }
 
 func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, params pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error) {
@@ -490,6 +494,62 @@ func (r *apiKeyRepository) ListByUserID(ctx context.Context, userID int64, param
 func (r *apiKeyRepository) ListAllByUserID(ctx context.Context, userID int64, filters service.APIKeyListFilters) ([]service.APIKey, error) {
 	keys, err := r.apiKeyListByUserIDQuery(userID, filters).
 		WithGroup().
+		Order(dbent.Asc(apikey.FieldID)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	outKeys := make([]service.APIKey, 0, len(keys))
+	for i := range keys {
+		outKeys = append(outKeys, *apiKeyEntityToService(keys[i]))
+	}
+	if err := r.attachLastUsedIPs(ctx, outKeys); err != nil {
+		return nil, err
+	}
+	return outKeys, nil
+}
+
+// ListAll 跨用户列出全部 API Key（管理端列表用）。
+// 预加载 User 边以便前端展示所属用户。
+func (r *apiKeyRepository) ListAll(ctx context.Context, params pagination.PaginationParams, filters service.APIKeyListFilters) ([]service.APIKey, *pagination.PaginationResult, error) {
+	q := r.apiKeyListQuery(filters)
+
+	total, err := q.Count(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	keysQuery := q.
+		WithGroup().
+		WithUser().
+		Offset(params.Offset()).
+		Limit(params.Limit())
+	for _, order := range apiKeyListOrder(params) {
+		keysQuery = keysQuery.Order(order)
+	}
+
+	keys, err := keysQuery.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	outKeys := make([]service.APIKey, 0, len(keys))
+	for i := range keys {
+		outKeys = append(outKeys, *apiKeyEntityToService(keys[i]))
+	}
+	if err := r.attachLastUsedIPs(ctx, outKeys); err != nil {
+		return nil, nil, err
+	}
+
+	return outKeys, paginationResultFromTotal(int64(total), params), nil
+}
+
+// ListAllUnpaginated 跨用户列出全部 API Key（current_concurrency 内存排序路径用）。
+func (r *apiKeyRepository) ListAllUnpaginated(ctx context.Context, filters service.APIKeyListFilters) ([]service.APIKey, error) {
+	keys, err := r.apiKeyListQuery(filters).
+		WithGroup().
+		WithUser().
 		Order(dbent.Asc(apikey.FieldID)).
 		All(ctx)
 	if err != nil {
@@ -621,6 +681,37 @@ func (r *apiKeyRepository) ExistsByKey(ctx context.Context, key string) (bool, e
 
 func (r *apiKeyRepository) ListByGroupID(ctx context.Context, groupID int64, params pagination.PaginationParams) ([]service.APIKey, *pagination.PaginationResult, error) {
 	q := r.activeQuery().Where(apikey.GroupIDEQ(groupID))
+
+	total, err := q.Count(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	keysQuery := q.
+		WithUser().
+		Offset(params.Offset()).
+		Limit(params.Limit())
+	for _, order := range apiKeyListOrder(params) {
+		keysQuery = keysQuery.Order(order)
+	}
+
+	keys, err := keysQuery.All(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	outKeys := make([]service.APIKey, 0, len(keys))
+	for i := range keys {
+		outKeys = append(outKeys, *apiKeyEntityToService(keys[i]))
+	}
+
+	return outKeys, paginationResultFromTotal(int64(total), params), nil
+}
+
+// ListByGroupIDOwnerScoped 特权用户（privileged_user）自助管理：
+// 仅返回分组下归属 ownerUserID 的 API Key（user_id = ownerUserID）。
+func (r *apiKeyRepository) ListByGroupIDOwnerScoped(ctx context.Context, groupID int64, params pagination.PaginationParams, ownerUserID int64) ([]service.APIKey, *pagination.PaginationResult, error) {
+	q := r.activeQuery().Where(apikey.GroupIDEQ(groupID), apikey.UserIDEQ(ownerUserID))
 
 	total, err := q.Count(ctx)
 	if err != nil {
@@ -986,6 +1077,7 @@ func groupEntityToService(g *dbent.Group) *service.Group {
 		Status:                          g.Status,
 		Hydrated:                        true,
 		DuplicateOperationID:            derefString(g.DuplicateOperationID),
+		OwnerUserID:                     g.OwnerUserID,
 		SubscriptionType:                g.SubscriptionType,
 		DailyLimitUSD:                   g.DailyLimitUsd,
 		WeeklyLimitUSD:                  g.WeeklyLimitUsd,

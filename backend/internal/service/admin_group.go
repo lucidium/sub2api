@@ -29,6 +29,18 @@ func (s *adminServiceImpl) ValidateSimpleModeGroupOperation(operation AdminGroup
 
 func (s *adminServiceImpl) ListGroups(ctx context.Context, page, pageSize int, platform, status, search string, isExclusive *bool, sortBy, sortOrder string) ([]Group, int64, error) {
 	params := pagination.PaginationParams{Page: page, PageSize: pageSize, SortBy: sortBy, SortOrder: sortOrder}
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：仅能看到归属自己的分组。
+		repo, ok := s.groupRepo.(groupOwnerScopeRepo)
+		if !ok {
+			return nil, 0, errors.New("group repository does not support owner scoped listing")
+		}
+		groups, result, err := repo.ListWithFiltersOwnerScoped(ctx, params, platform, status, search, isExclusive, scope.UserID)
+		if err != nil {
+			return nil, 0, err
+		}
+		return groups, result.Total, nil
+	}
 	var groups []Group
 	var result *pagination.PaginationResult
 	var err error
@@ -50,21 +62,49 @@ func (s *adminServiceImpl) ListGroups(ctx context.Context, page, pageSize int, p
 }
 
 func (s *adminServiceImpl) GetAllGroups(ctx context.Context) ([]Group, error) {
+	if scope := s.ownerScope(ctx); scope != nil {
+		repo, ok := s.groupRepo.(groupOwnerScopeRepo)
+		if !ok {
+			return nil, errors.New("group repository does not support owner scoped listing")
+		}
+		return repo.ListActiveOwnerScoped(ctx, scope.UserID)
+	}
 	return s.groupRepo.ListActive(ctx)
 }
 
 func (s *adminServiceImpl) GetAllGroupsByPlatform(ctx context.Context, platform string) ([]Group, error) {
+	if scope := s.ownerScope(ctx); scope != nil {
+		repo, ok := s.groupRepo.(groupOwnerScopeRepo)
+		if !ok {
+			return nil, errors.New("group repository does not support owner scoped listing")
+		}
+		return repo.ListActiveByPlatformOwnerScoped(ctx, platform, scope.UserID)
+	}
 	return s.groupRepo.ListActiveByPlatform(ctx, platform)
 }
 
 func (s *adminServiceImpl) GetAllGroupsIncludingInactive(ctx context.Context) ([]Group, error) {
 	// ListWithFilters with empty status = no status filter, so active + disabled groups are returned.
 	// PageSize 10000 is intentionally large; group count is O(dozens) in practice.
+	if scope := s.ownerScope(ctx); scope != nil {
+		repo, ok := s.groupRepo.(groupOwnerScopeRepo)
+		if !ok {
+			return nil, errors.New("group repository does not support owner scoped listing")
+		}
+		groups, _, err := repo.ListWithFiltersOwnerScoped(ctx, pagination.PaginationParams{Page: 1, PageSize: 10000}, "", "", "", nil, scope.UserID)
+		return groups, err
+	}
 	groups, _, err := s.groupRepo.ListWithFilters(ctx, pagination.PaginationParams{Page: 1, PageSize: 10000}, "", "", "", nil)
 	return groups, err
 }
 
 func (s *adminServiceImpl) GetGroup(ctx context.Context, id int64) (*Group, error) {
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：路径级归属校验在中间件完成，这里再做一层防御性兜底。
+		if err := s.groupOwnedBy(ctx, scope.UserID, id); err != nil {
+			return nil, err
+		}
+	}
 	group, err := s.groupRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -374,6 +414,10 @@ func normalizeCreateGroupInputForSimpleMode(input *CreateGroupInput) {
 	*input = CreateGroupInput{
 		Name: input.Name, Description: input.Description, I18n: input.I18n, Platform: input.Platform,
 		RateMultiplier: 1, SubscriptionType: SubscriptionTypeStandard,
+		// 权限开关（非计费配置）在 simple 模式下保留，供自定义前端显式提交；
+		// 未提交时保持各平台默认值（defaultAllowImageGenerationForPlatform）。
+		AllowImageGeneration:      input.AllowImageGeneration,
+		AllowBatchImageGeneration: input.AllowBatchImageGeneration,
 	}
 }
 
@@ -381,7 +425,12 @@ func normalizeUpdateGroupInputForSimpleMode(input *UpdateGroupInput) {
 	if input == nil {
 		return
 	}
-	*input = UpdateGroupInput{Name: input.Name, Description: input.Description, I18n: input.I18n}
+	*input = UpdateGroupInput{
+		Name: input.Name, Description: input.Description, I18n: input.I18n,
+		// 权限开关（非计费配置）在 simple 模式下保留；未提交（nil）时后端不修改现值。
+		AllowImageGeneration:      input.AllowImageGeneration,
+		AllowBatchImageGeneration: input.AllowBatchImageGeneration,
+	}
 }
 
 func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error) {
@@ -551,12 +600,22 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 				return nil, fmt.Errorf("source group %d platform mismatch: expected %s, got %s", srcGroupID, platform, srcGroup.Platform)
 			}
 		}
+		// 特权用户：复制账号的源分组必须归属本人（连同其内账号一起，跨归属复制被拒绝）。
+		if scope := s.ownerScope(ctx); scope != nil {
+			if err := s.validateOwnedGroups(ctx, scope.UserID, uniqueSourceGroupIDs); err != nil {
+				return nil, err
+			}
+		}
 
 		// 获取所有源分组的账号（去重）
 		var err error
 		accountIDsToCopy, err = s.groupRepo.GetAccountIDsByGroupIDs(ctx, uniqueSourceGroupIDs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get accounts from source groups: %w", err)
+		}
+		// 特权用户：只复制归属本人的账号（源分组内可能混有管理员绑定的他人账号）。
+		if scope := s.ownerScope(ctx); scope != nil && len(accountIDsToCopy) > 0 {
+			accountIDsToCopy = s.filterOwnedAccountIDs(ctx, scope.UserID, accountIDsToCopy)
 		}
 	}
 
@@ -636,6 +695,11 @@ func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupIn
 		group.AllowLive = false
 	}
 	sanitizeGroupReasoningEffortPolicy(group)
+	// 特权用户创建的分组归属调用者本人；admin 创建的分组为平台资源（owner 为空）。
+	if scope := s.ownerScope(ctx); scope != nil {
+		ownerID := scope.UserID
+		group.OwnerUserID = &ownerID
+	}
 	if err := s.groupRepo.Create(ctx, group); err != nil {
 		return nil, err
 	}
@@ -713,6 +777,12 @@ func (s *adminServiceImpl) validateFallbackGroup(ctx context.Context, currentGro
 		if err != nil {
 			return fmt.Errorf("fallback group not found: %w", err)
 		}
+		// 特权用户：降级链上的每个分组都必须归属本人（不存在/归属他人统一按不存在处理）。
+		if scope := s.ownerScope(ctx); scope != nil {
+			if err := s.groupOwnedBy(ctx, scope.UserID, nextID); err != nil {
+				return fmt.Errorf("fallback group not found: %w", ErrGroupNotFound)
+			}
+		}
 
 		// 降级分组不能启用 claude_code_only，否则会造成死循环
 		if nextID == fallbackGroupID && fallbackGroup.ClaudeCodeOnly {
@@ -744,6 +814,12 @@ func (s *adminServiceImpl) validateFallbackGroupOnInvalidRequest(ctx context.Con
 	fallbackGroup, err := s.groupRepo.GetByIDLite(ctx, fallbackGroupID)
 	if err != nil {
 		return fmt.Errorf("fallback group not found: %w", err)
+	}
+	// 特权用户：兜底分组必须归属本人。
+	if scope := s.ownerScope(ctx); scope != nil {
+		if err := s.groupOwnedBy(ctx, scope.UserID, fallbackGroupID); err != nil {
+			return fmt.Errorf("fallback group not found: %w", ErrGroupNotFound)
+		}
 	}
 	if fallbackGroup.Platform != PlatformAnthropic {
 		return fmt.Errorf("fallback group must be anthropic platform")
@@ -1110,11 +1186,21 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 				return nil, fmt.Errorf("source group %d platform mismatch: expected %s, got %s", srcGroupID, group.Platform, srcGroup.Platform)
 			}
 		}
+		// 特权用户：复制账号的源分组必须归属本人。
+		if scope := s.ownerScope(ctx); scope != nil {
+			if err := s.validateOwnedGroups(ctx, scope.UserID, uniqueSourceGroupIDs); err != nil {
+				return nil, err
+			}
+		}
 
 		// 获取所有源分组的账号（去重）
 		accountIDsToCopy, err := s.groupRepo.GetAccountIDsByGroupIDs(ctx, uniqueSourceGroupIDs)
 		if err != nil {
 			return nil, fmt.Errorf("failed to get accounts from source groups: %w", err)
+		}
+		// 特权用户：只复制归属本人的账号。
+		if scope := s.ownerScope(ctx); scope != nil && len(accountIDsToCopy) > 0 {
+			accountIDsToCopy = s.filterOwnedAccountIDs(ctx, scope.UserID, accountIDsToCopy)
 		}
 
 		// 先清空当前分组的所有账号绑定
@@ -1248,6 +1334,18 @@ func (s *adminServiceImpl) deleteGroup(ctx context.Context, id int64, requireEmp
 
 func (s *adminServiceImpl) GetGroupAPIKeys(ctx context.Context, groupID int64, page, pageSize int) ([]APIKey, int64, error) {
 	params := pagination.PaginationParams{Page: page, PageSize: pageSize}
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：分组归属已在中间件校验；这里只返回分组内归属本人的 API Key。
+		repo, ok := s.apiKeyRepo.(apiKeyOwnerScopeRepo)
+		if !ok {
+			return nil, 0, errors.New("api key repository does not support owner scoped listing")
+		}
+		keys, result, err := repo.ListByGroupIDOwnerScoped(ctx, groupID, params, scope.UserID)
+		if err != nil {
+			return nil, 0, err
+		}
+		return keys, result.Total, nil
+	}
 	keys, result, err := s.apiKeyRepo.ListByGroupID(ctx, groupID, params)
 	if err != nil {
 		return nil, 0, err

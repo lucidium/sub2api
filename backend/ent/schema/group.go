@@ -308,6 +308,10 @@ func (Group) Fields() []ent.Field {
 			SchemaType(map[string]string{dialect.Postgres: "decimal(10,4)"}).
 			Default(0).
 			Comment("安全缓冲，小数；与 margin 相加后从下游倍率中扣除，默认 0"),
+		// owner_user_id: 特权用户（privileged_user）场景下的分组归属。
+		// NULL = 平台公共分组（仅完整管理员可见/可管理）。
+		field.Int64("owner_user_id").Optional().Nillable().
+			Comment("Owning user id for privileged_user self-service management; NULL = platform group."),
 	}
 }
 
@@ -337,6 +341,7 @@ func (Group) Indexes() []ent.Index {
 		index.Fields("is_exclusive"),
 		index.Fields("deleted_at"),
 		index.Fields("sort_order"),
+		index.Fields("owner_user_id"), // 特权用户按归属过滤
 		index.Fields("duplicate_operation_id").
 			Unique().
 			StorageKey("idx_groups_duplicate_operation_id_active").

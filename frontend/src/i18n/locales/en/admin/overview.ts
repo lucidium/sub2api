@@ -742,6 +742,7 @@ export default {
       totalRecharged: 'Total Recharged',
       roles: {
         admin: 'Admin',
+        privileged_user: 'Privileged User',
         user: 'User'
       },
       // Settings Dropdowns

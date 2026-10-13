@@ -103,6 +103,8 @@ export default {
     id: 'ID',
     apiKey: 'API 密钥',
     group: '分组',
+    owner: '所属用户',
+    ownerUserId: '用户 #{id}',
     currentConcurrency: '当前并发',
     noGroup: '无分组',
     searchGroup: '搜索分组...',

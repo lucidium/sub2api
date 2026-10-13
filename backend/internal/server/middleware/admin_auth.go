@@ -201,8 +201,10 @@ func validateJWTForAdmin(
 		return false
 	}
 
-	// 检查管理员权限
-	if !user.IsAdmin() {
+	// 检查管理面板访问权限（完整管理员或特权用户）。
+	// 特权用户进入面板后，资源级隔离由 PrivilegedUserScope 中间件与
+	// admin handler/service 的 owner 过滤共同保证。
+	if !user.CanAccessAdminPanel() {
 		AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
 		return false
 	}

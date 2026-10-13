@@ -37,7 +37,7 @@ func (s *OpenAIGatewayService) DiagnoseModelAvailabilityForPlatform(
 	platform = NormalizeOpenAICompatiblePlatform(platform)
 	queryGroupID := groupID
 	includeGrouped := false
-	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && (s.cfg.SimpleModeUsesSharedAccountPool() || groupID == nil) {
 		queryGroupID = nil
 		includeGrouped = true
 	}

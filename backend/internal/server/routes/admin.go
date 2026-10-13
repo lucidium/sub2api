@@ -30,6 +30,12 @@ func RegisterAdminRoutes(
 	// 审计中间件挂在认证之后：所有管理面变更类操作 + 敏感读取入审计日志
 	admin.Use(gin.HandlerFunc(auditLog))
 	admin.Use(middleware.AdminComplianceGuard(settingService))
+	// 特权用户（privileged_user）资源级隔离：
+	// 仅放行仪表盘 + 自有账号/分组路由，其余一律 404。admin 角色不受影响。
+	admin.Use(middleware.PrivilegedUserScope(middleware.PrivilegedUserScopeDeps{
+		AccountOwner: h.Admin.Account.LookupOwnerID,
+		GroupOwner:   h.Admin.Group.LookupOwnerID,
+	}))
 	{
 		// 部署与运营合规确认
 		registerAdminComplianceRoutes(admin, h)
