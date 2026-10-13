@@ -62,6 +62,10 @@ type Account struct {
 	ParentAccountID *int64 // non-nil → 影子账号（不持凭据，透传母账号凭据）
 	QuotaDimension  string // 用量维度："" / "global" / "spark"
 
+	// OwnerUserID 特权用户（privileged_user）自助管理时的账号归属；
+	// nil = 平台公共账号（仅完整管理员可见/可管理）。
+	OwnerUserID *int64
+
 	Proxy         *Proxy
 	AccountGroups []AccountGroup
 	GroupIDs      []int64

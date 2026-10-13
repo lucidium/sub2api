@@ -22,6 +22,24 @@ import (
 
 // Account management implementations
 func (s *adminServiceImpl) ListAccounts(ctx context.Context, page, pageSize int, platform, accountType, status, search string, groupID int64, privacyMode string, sortBy, sortOrder string) ([]Account, int64, error) {
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：只能看到归属自己的账号；按分组过滤时分组也必须归属本人。
+		if groupID > 0 {
+			if err := s.validateOwnedGroups(ctx, scope.UserID, []int64{groupID}); err != nil {
+				return nil, 0, err
+			}
+		}
+		params := pagination.PaginationParams{Page: page, PageSize: pageSize, SortBy: sortBy, SortOrder: sortOrder}
+		repo, ok := s.accountRepo.(accountOwnerScopeRepo)
+		if !ok {
+			return nil, 0, errors.New("account repository does not support owner scoped listing")
+		}
+		accounts, result, err := repo.ListWithFiltersOwnerScoped(ctx, params, platform, accountType, status, search, groupID, privacyMode, scope.UserID)
+		if err != nil {
+			return nil, 0, err
+		}
+		return accounts, result.Total, nil
+	}
 	if groupID > 0 {
 		if err := s.ValidateAccountGroupBindings(ctx, []int64{groupID}); err != nil {
 			return nil, 0, err
@@ -53,6 +71,12 @@ func (s *adminServiceImpl) ListOpenAISchedulableAccountsForSchedulerScore(ctx co
 }
 
 func (s *adminServiceImpl) GetAccount(ctx context.Context, id int64) (*Account, error) {
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：路径级归属校验在中间件完成，这里再做一层防御性兜底。
+		if err := s.accountOwnedBy(ctx, scope.UserID, id); err != nil {
+			return nil, err
+		}
+	}
 	return s.accountRepo.GetByID(ctx, id)
 }
 
@@ -295,6 +319,12 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
 	}
+	if scope := s.ownerScope(ctx); scope != nil {
+		// 特权用户：源账号绑定的分组若不归属本人（历史管理员绑定），复制时按未拥有处理。
+		if err := s.validateOwnedGroups(ctx, scope.UserID, groupIDs); err != nil {
+			return nil, err
+		}
+	}
 	proxyID := source.ProxyID
 	if source.ProxyFallbackOriginID != nil {
 		// Proxy fallback is transient runtime state; duplicate the configured origin.
@@ -337,6 +367,14 @@ func (s *adminServiceImpl) DuplicateAccount(ctx context.Context, id int64, actor
 	}
 	// A copied credential must be reviewed before it can share live traffic with its source.
 	duplicate.Schedulable = false
+	// 归属跟随源账号；特权用户复制时归属调用者（源账号必然归属本人，此处等价并兜底）。
+	if scope := s.ownerScope(ctx); scope != nil {
+		ownerID := scope.UserID
+		duplicate.OwnerUserID = &ownerID
+	} else if source.OwnerUserID != nil {
+		ownerID := *source.OwnerUserID
+		duplicate.OwnerUserID = &ownerID
+	}
 	if s.accountDuplicateRepo == nil {
 		return nil, errors.New("account duplicate repository is not configured")
 	}
@@ -510,10 +548,11 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 
 	// 绑定分组
 	groupIDs := input.GroupIDs
+	ownerScope := s.ownerScope(ctx)
 	// 如果没有指定分组,自动绑定对应平台的默认分组
 	if len(groupIDs) == 0 && !input.SkipDefaultGroupBind {
 		defaultGroupName := input.Platform + "-default"
-		groups, err := s.groupRepo.ListActiveByPlatform(ctx, input.Platform)
+		groups, err := s.listActiveGroupsByPlatformForCreate(ctx, input.Platform, ownerScope)
 		if err == nil {
 			for _, g := range groups {
 				if g.Name == defaultGroupName {
@@ -550,6 +589,14 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	}
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
+	}
+	if ownerScope != nil {
+		// 特权用户：显式绑定的分组必须归属本人，且新建账号归属调用者。
+		if err := s.validateOwnedGroups(ctx, ownerScope.UserID, groupIDs); err != nil {
+			return nil, err
+		}
+		ownerID := ownerScope.UserID
+		account.OwnerUserID = &ownerID
 	}
 	if err := s.accountRepo.Create(ctx, account); err != nil {
 		return nil, err
@@ -893,6 +940,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		if err := s.ValidateAccountGroupBindings(ctx, *input.GroupIDs); err != nil {
 			return nil, err
+		}
+		if scope := s.ownerScope(ctx); scope != nil {
+			// 特权用户：新绑定的分组必须归属本人（不存在的分组同样按 GROUP_NOT_FOUND 处理）。
+			if err := s.validateOwnedGroups(ctx, scope.UserID, *input.GroupIDs); err != nil {
+				return nil, err
+			}
 		}
 
 		// 检查混合渠道风险（除非用户已确认）
@@ -1452,6 +1505,7 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 	// 组时该组的 spark 请求也能选到影子;G1 决策);母无分组再回落 openai-default(F4)。
 	// 显式指定 GroupIDs 时,与 UpdateAccount 对齐先校验存在性(创建前),避免建出影子后再因无效组
 	// 失败而留下孤儿影子(一母一影唯一索引会挡住重试)——外审 C/P1。
+	shadowOwnerScope := s.ownerScope(ctx)
 	groupIDs := opts.GroupIDs
 	if len(groupIDs) > 0 {
 		if s.groupRepo != nil {
@@ -1463,7 +1517,7 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 		groupIDs = append([]int64(nil), parent.GroupIDs...)
 	} else if s.groupRepo != nil {
 		defaultGroupName := PlatformOpenAI + "-default"
-		if groups, gerr := s.groupRepo.ListActiveByPlatform(ctx, PlatformOpenAI); gerr == nil {
+		if groups, gerr := s.listActiveGroupsByPlatformForCreate(ctx, PlatformOpenAI, shadowOwnerScope); gerr == nil {
 			for _, g := range groups {
 				if g.Name == defaultGroupName {
 					groupIDs = []int64{g.ID}
@@ -1474,6 +1528,12 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 	}
 	if err := s.ValidateAccountGroupBindings(ctx, groupIDs); err != nil {
 		return nil, err
+	}
+	if shadowOwnerScope != nil {
+		// 特权用户：影子账号可绑定的分组必须归属本人。
+		if err := s.validateOwnedGroups(ctx, shadowOwnerScope.UserID, groupIDs); err != nil {
+			return nil, err
+		}
 	}
 
 	// 4. 构造影子账号（安全不变量：Credentials 恒不含 auth token，仅含 model_mapping）。
@@ -1499,7 +1559,14 @@ func (s *adminServiceImpl) CreateShadow(ctx context.Context, parentID int64, opt
 	if priority <= 0 {
 		priority = parent.Priority
 	}
+	// 影子账号归属跟随母账号（特权用户的母账号必然归属本人）。
+	shadowOwner := parent.OwnerUserID
+	if shadowOwnerScope != nil {
+		ownerID := shadowOwnerScope.UserID
+		shadowOwner = &ownerID
+	}
 	shadow := &Account{
+		OwnerUserID:     shadowOwner,
 		Name:            name,
 		Platform:        PlatformOpenAI,
 		Type:            AccountTypeOAuth,
@@ -1616,6 +1683,19 @@ func (s *adminServiceImpl) checkMixedChannelRisk(ctx context.Context, currentAcc
 	}
 
 	return nil
+}
+
+// listActiveGroupsByPlatformForCreate 返回创建账号时用于默认分组查找的活跃分组列表。
+// 特权用户只在本人归属的分组里查找（找不到默认组时不自动绑定，避免把他人资源挂进来）。
+func (s *adminServiceImpl) listActiveGroupsByPlatformForCreate(ctx context.Context, platform string, scope *OwnerScope) ([]Group, error) {
+	if scope != nil {
+		repo, ok := s.groupRepo.(groupOwnerScopeRepo)
+		if !ok {
+			return nil, errors.New("group repository does not support owner scoped listing")
+		}
+		return repo.ListActiveByPlatformOwnerScoped(ctx, platform, scope.UserID)
+	}
+	return s.groupRepo.ListActiveByPlatform(ctx, platform)
 }
 
 func (s *adminServiceImpl) validateGroupIDsExist(ctx context.Context, groupIDs []int64) error {

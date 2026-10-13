@@ -96,6 +96,16 @@ export const useAuthStore = defineStore('auth', () => {
     return user.value?.role === 'admin'
   })
 
+  // 特权用户：可进入管理面板，但资源（账号/分组）仅限本人归属。
+  const isPrivilegedUser = computed(() => {
+    return user.value?.role === 'privileged_user'
+  })
+
+  // 是否允许进入管理面板（admin 或 privileged_user）。
+  const canAccessAdmin = computed(() => {
+    return isAdmin.value || isPrivilegedUser.value
+  })
+
   const isSimpleMode = computed(() => runMode.value === 'simple')
   const hasPendingAuthSession = computed(() => pendingAuthSession.value !== null)
 
@@ -498,6 +508,8 @@ export const useAuthStore = defineStore('auth', () => {
     // Computed
     isAuthenticated,
     isAdmin,
+    isPrivilegedUser,
+    canAccessAdmin,
     isSimpleMode,
     hasPendingAuthSession,
 

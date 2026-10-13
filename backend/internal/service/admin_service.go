@@ -66,6 +66,9 @@ type AdminService interface {
 	ClearGroupRPMOverrides(ctx context.Context, groupID int64) error
 	BatchSetGroupRPMOverrides(ctx context.Context, groupID int64, entries []GroupRPMOverrideInput) error
 	UpdateGroupSortOrders(ctx context.Context, updates []GroupSortOrderUpdate) error
+	// GetGroupOwnerID 返回分组归属用户 ID（privileged_user 资源隔离用）；
+	// 资源不存在（含软删）返回 (nil, nil)。
+	GetGroupOwnerID(ctx context.Context, id int64) (*int64, error)
 
 	// API Key management (admin)
 	AdminUpdateAPIKeyGroupID(ctx context.Context, keyID int64, groupID *int64) (*AdminUpdateAPIKeyGroupIDResult, error)
@@ -117,6 +120,9 @@ type AdminService interface {
 	// CreateShadow 为指定 OpenAI OAuth 母账号创建 spark 维度影子账号（一母一影）。
 	// 影子账号不持凭据（Credentials 恒为空），透传母账号凭据；继承母账号的 ProxyID。
 	CreateShadow(ctx context.Context, parentID int64, opts ShadowOptions) (*Account, error)
+	// GetAccountOwnerID 返回账号归属用户 ID（privileged_user 资源隔离用）；
+	// 资源不存在（含软删）返回 (nil, nil)。
+	GetAccountOwnerID(ctx context.Context, id int64) (*int64, error)
 
 	// Proxy management
 	ListProxies(ctx context.Context, page, pageSize int, protocol, status, search string, sortBy, sortOrder string) ([]Proxy, int64, error)

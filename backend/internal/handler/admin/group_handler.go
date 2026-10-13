@@ -28,6 +28,12 @@ type GroupHandler struct {
 	cfg                  *config.Config
 }
 
+// LookupOwnerID 返回分组的归属用户 ID（privileged_user 资源隔离中间件用）。
+// 资源不存在（含软删）返回 (nil, nil)。
+func (h *GroupHandler) LookupOwnerID(ctx context.Context, id int64) (*int64, error) {
+	return h.adminService.GetGroupOwnerID(ctx, id)
+}
+
 // GetLiveCapability 返回当前服务端是否具备生成 Live attestation 的运行环境。
 func (h *GroupHandler) GetLiveCapability(c *gin.Context) {
 	if h.rejectUnsupportedSimpleModeOperation(c, "live_capability") {

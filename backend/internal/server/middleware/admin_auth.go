@@ -12,6 +12,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const allowPrivilegedPanelJWT = "allow_privileged_panel_jwt"
+
+// ForScopedPanel opts the route group into privileged JWT authentication.
+// The group must also use PrivilegedUserScope after authentication.
+func (auth AdminAuthMiddleware) ForScopedPanel(c *gin.Context) {
+	c.Set(allowPrivilegedPanelJWT, true)
+	auth(c)
+}
+
 // NewAdminAuthMiddleware 创建管理员认证中间件
 func NewAdminAuthMiddleware(
 	authService *service.AuthService,
@@ -212,8 +221,8 @@ func validateJWTForAdmin(
 		return false
 	}
 
-	// 检查管理员权限
-	if !user.IsAdmin() {
+	// Privileged JWTs may enter the panel route group with owner scoping.
+	if !user.IsAdmin() && !(c.GetBool(allowPrivilegedPanelJWT) && user.CanAccessAdminPanel()) {
 		AbortWithError(c, 403, "FORBIDDEN", "Admin access required")
 		return false
 	}

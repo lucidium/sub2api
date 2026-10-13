@@ -9,8 +9,9 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// BackendModeUserGuard blocks non-admin users from accessing user routes when backend mode is enabled.
-// Must be placed AFTER JWT auth middleware so that the user role is available in context.
+// BackendModeUserGuard blocks regular users from accessing user routes when backend mode is enabled.
+// Admins and privileged users are allowed (privileged users log in and manage their own resources
+// via the panel). Must be placed AFTER JWT auth middleware so that the user role is available in context.
 func BackendModeUserGuard(settingService *service.SettingService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if settingService == nil || !settingService.IsBackendModeEnabled(c.Request.Context()) {
@@ -18,7 +19,7 @@ func BackendModeUserGuard(settingService *service.SettingService) gin.HandlerFun
 			return
 		}
 		role, _ := GetUserRoleFromContext(c)
-		if role == "admin" {
+		if role == service.RoleAdmin || role == service.RolePrivilegedUser {
 			c.Next()
 			return
 		}
@@ -74,9 +75,9 @@ func backendModeAllowsAuthPath(path string) bool {
 }
 
 // BackendModeAuthGuard selectively blocks auth endpoints when backend mode is enabled.
-// Allows the minimal auth surface admins still need in backend mode, including
+// Allows the minimal auth surface still needed in backend mode, including
 // OAuth callbacks and pending continuations. Handler-level backend mode checks
-// still enforce admin-only login and forbid self-service registration.
+// still enforce admin/privileged-only login and forbid self-service registration.
 func BackendModeAuthGuard(settingService *service.SettingService) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if settingService == nil || !settingService.IsBackendModeEnabled(c.Request.Context()) {

@@ -118,6 +118,12 @@ type Config struct {
 // SimpleModeConfig controls startup behavior in simple mode.
 type SimpleModeConfig struct {
 	AutoCreateDefaultGroups bool `mapstructure:"auto_create_default_groups" yaml:"auto_create_default_groups"`
+	// RespectGroupScheduling makes simple mode honor API-key group bindings when
+	// scheduling accounts: a key bound to group G only schedules accounts in G,
+	// like standard mode. Ungrouped keys keep the simple-mode platform-wide pool.
+	// Default false preserves upstream simple-mode behavior (one shared pool per
+	// platform, group bindings ignored by the scheduler).
+	RespectGroupScheduling bool `mapstructure:"respect_group_scheduling" yaml:"respect_group_scheduling"`
 }
 
 // MCPConfig fixes the public resource URL used by OAuth discovery and tokens.
@@ -1894,6 +1900,7 @@ type UsageCleanupConfig struct {
 	TaskTimeoutSeconds int `mapstructure:"task_timeout_seconds"`
 }
 
+// NormalizeRunMode normalizes a run-mode string to a known value.
 func NormalizeRunMode(value string) string {
 	normalized := strings.ToLower(strings.TrimSpace(value))
 	switch normalized {
@@ -1902,6 +1909,15 @@ func NormalizeRunMode(value string) string {
 	default:
 		return RunModeStandard
 	}
+}
+
+// SimpleModeUsesSharedAccountPool reports whether the scheduler must use the
+// legacy simple-mode behavior: one shared account pool per platform, with
+// API-key group bindings ignored by the scheduler. It returns false (i.e.
+// group scoping applies) for standard mode and for simple mode with
+// SimpleMode.RespectGroupScheduling enabled.
+func (c *Config) SimpleModeUsesSharedAccountPool() bool {
+	return c != nil && c.RunMode == RunModeSimple && !c.SimpleMode.RespectGroupScheduling
 }
 
 // Load 读取并校验完整配置（要求 jwt.secret 已显式提供）。
@@ -2134,6 +2150,7 @@ func setDefaults() {
 	viper.SetDefault("run_mode", RunModeStandard)
 	viper.SetDefault("gateway.min_output_tokens", 128)
 	viper.SetDefault("simple_mode.auto_create_default_groups", true)
+	viper.SetDefault("simple_mode.respect_group_scheduling", false)
 	viper.SetDefault("simple_mode_key_rate_limit_enabled", false)
 
 	// Server

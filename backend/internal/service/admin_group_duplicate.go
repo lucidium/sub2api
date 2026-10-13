@@ -95,8 +95,11 @@ func cloneGroupMessagesDispatchModelConfig(value OpenAIMessagesDispatchModelConf
 
 func cloneGroupForDuplicate(source *Group, operationID string) *Group {
 	return &Group{
-		Name:                            duplicateGroupName(source.Name, 1),
-		Description:                     source.Description,
+		Name:        duplicateGroupName(source.Name, 1),
+		Description: source.Description,
+		// 归属跟随源分组：特权用户复制自己的分组，副本同样归属本人；
+		// admin 复制他人的分组时保留原归属（admin 全局可见，可自行改归属语义之外）。
+		OwnerUserID:                     cloneGroupValuePointer(source.OwnerUserID),
 		I18n:                            cloneGroupI18nForDuplicate(source.I18n),
 		Platform:                        source.Platform,
 		RateMultiplier:                  source.RateMultiplier,
@@ -217,6 +220,11 @@ func (s *adminServiceImpl) DuplicateGroup(ctx context.Context, id int64, actorSc
 	}
 
 	duplicate := cloneGroupForDuplicate(source, duplicateGroupOperationID(id, actorScope, operationKey))
+	// 特权用户复制时归属强制为调用者本人（防御性兜底，正常情况源分组已归属本人）。
+	if scope := s.ownerScope(ctx); scope != nil {
+		ownerID := scope.UserID
+		duplicate.OwnerUserID = &ownerID
+	}
 	sanitizeGroupReasoningEffortPolicy(duplicate)
 	for copyNumber := 1; ; copyNumber++ {
 		duplicate.Name = duplicateGroupName(source.Name, copyNumber)

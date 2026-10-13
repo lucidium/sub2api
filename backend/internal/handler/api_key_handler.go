@@ -101,6 +101,12 @@ func validateAPIKeyUpdateRequest(req UpdateAPIKeyRequest) error {
 	return nil
 }
 
+// isAdminContext 判断当前认证主体是否为管理员（角色由认证中间件写入 gin context）。
+func isAdminContext(c *gin.Context) bool {
+	role, ok := middleware2.GetUserRoleFromContext(c)
+	return ok && role == service.RoleAdmin
+}
+
 // List handles listing user's API keys with pagination
 // GET /api/v1/api-keys
 func (h *APIKeyHandler) List(c *gin.Context) {
@@ -134,7 +140,15 @@ func (h *APIKeyHandler) List(c *gin.Context) {
 		}
 	}
 
-	keys, result, err := h.apiKeyService.List(c.Request.Context(), subject.UserID, params, filters)
+	var keys []service.APIKey
+	var result *pagination.PaginationResult
+	var err error
+	if isAdminContext(c) {
+		// 管理员可查看全部用户的 API Key，用于统一管理
+		keys, result, err = h.apiKeyService.ListAll(c.Request.Context(), params, filters)
+	} else {
+		keys, result, err = h.apiKeyService.List(c.Request.Context(), subject.UserID, params, filters)
+	}
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -168,8 +182,8 @@ func (h *APIKeyHandler) GetByID(c *gin.Context) {
 		return
 	}
 
-	// 验证所有权
-	if key.UserID != subject.UserID {
+	// 验证所有权（管理员可查看任意用户的 Key）
+	if key.UserID != subject.UserID && !isAdminContext(c) {
 		response.NotFound(c, "API key not found")
 		return
 	}
@@ -284,7 +298,18 @@ func (h *APIKeyHandler) Update(c *gin.Context) {
 		}
 	}
 
-	key, err := h.apiKeyService.Update(c.Request.Context(), keyID, subject.UserID, svcReq)
+	// 管理员可修改任意用户的 Key：以 Key 属主身份执行校验（分组绑定权限按属主评估）。
+	actingUserID := subject.UserID
+	if isAdminContext(c) {
+		existing, keyErr := h.apiKeyService.GetByID(c.Request.Context(), keyID)
+		if keyErr != nil {
+			response.ErrorFrom(c, keyErr)
+			return
+		}
+		actingUserID = existing.UserID
+	}
+
+	key, err := h.apiKeyService.Update(c.Request.Context(), keyID, actingUserID, svcReq)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
@@ -308,7 +333,18 @@ func (h *APIKeyHandler) Delete(c *gin.Context) {
 		return
 	}
 
-	err = h.apiKeyService.Delete(c.Request.Context(), keyID, subject.UserID)
+	// 管理员可删除任意用户的 Key（以属主身份通过服务层校验）。
+	actingUserID := subject.UserID
+	if isAdminContext(c) {
+		existing, keyErr := h.apiKeyService.GetByID(c.Request.Context(), keyID)
+		if keyErr != nil {
+			response.ErrorFrom(c, keyErr)
+			return
+		}
+		actingUserID = existing.UserID
+	}
+
+	err = h.apiKeyService.Delete(c.Request.Context(), keyID, actingUserID)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

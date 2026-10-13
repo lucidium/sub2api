@@ -24,12 +24,18 @@ func RegisterAdminRoutes(
 	v1.GET("/plugin-ui/:token/*path", h.Admin.Plugin.ServeUIAsset)
 
 	admin := v1.Group("/admin")
-	admin.Use(gin.HandlerFunc(adminAuth))
+	admin.Use(adminAuth.ForScopedPanel)
 	// 面板全局按用户限流（默认管理员豁免，可在系统设置中关闭豁免）
 	admin.Use(panelRateLimiter.Global())
 	// 审计中间件挂在认证之后：所有管理面变更类操作 + 敏感读取入审计日志
 	admin.Use(gin.HandlerFunc(auditLog))
 	admin.Use(middleware.AdminComplianceGuard(settingService))
+	// 特权用户（privileged_user）资源级隔离：
+	// 仅放行仪表盘 + 自有账号/分组路由，其余一律 404。admin 角色不受影响。
+	admin.Use(middleware.PrivilegedUserScope(middleware.PrivilegedUserScopeDeps{
+		AccountOwner: h.Admin.Account.LookupOwnerID,
+		GroupOwner:   h.Admin.Group.LookupOwnerID,
+	}))
 	// 受限密钥的账户操作走独立资源校验，普通管理员保持原处理器。
 	admin.Use(h.Admin.Account.ScopedAdminKeyAccounts)
 	{

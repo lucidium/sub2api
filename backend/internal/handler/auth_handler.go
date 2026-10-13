@@ -150,7 +150,7 @@ func (h *AuthHandler) ensureBackendModeAllowsUser(ctx context.Context, user *ser
 	if user == nil {
 		return infraerrors.Unauthorized("INVALID_USER", "user not found")
 	}
-	if h == nil || !h.isBackendModeEnabled(ctx) || user.IsAdmin() {
+	if h == nil || !h.isBackendModeEnabled(ctx) || user.IsAdmin() || user.IsPrivilegedUser() {
 		return nil
 	}
 	return infraerrors.Forbidden("BACKEND_MODE_ADMIN_ONLY", "Backend mode is active. Only admin login is allowed.")
@@ -695,8 +695,9 @@ func (h *AuthHandler) RefreshToken(c *gin.Context) {
 		return
 	}
 
-	// Backend mode: block non-admin token refresh
-	if h.settingSvc.IsBackendModeEnabled(c.Request.Context()) && result.UserRole != "admin" {
+	// Backend mode: block token refresh for regular users (admin/privileged_user allowed)
+	if h.settingSvc.IsBackendModeEnabled(c.Request.Context()) &&
+		result.UserRole != service.RoleAdmin && result.UserRole != service.RolePrivilegedUser {
 		response.Forbidden(c, "Backend mode is active. Only admin login is allowed.")
 		return
 	}

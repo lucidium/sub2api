@@ -111,6 +111,8 @@ func accountReadableSnapshotJSON(account *Account) []byte {
 	clone.Credentials = nil
 	clone.Groups = nil
 	clone.AccountGroups = nil
+	// OwnerUserID 是管理端的资源归属元数据（特权用户隔离用），插件无需感知，一并剥离。
+	clone.OwnerUserID = nil
 	data, err := json.Marshal(&clone)
 	if err != nil {
 		return nil

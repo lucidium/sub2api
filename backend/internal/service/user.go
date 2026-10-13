@@ -75,6 +75,17 @@ func (u *User) IsAdmin() bool {
 	return u.Role == RoleAdmin
 }
 
+// IsPrivilegedUser 判断是否为特权用户（可进入管理面板，但仅能管理自有资源）。
+func (u *User) IsPrivilegedUser() bool {
+	return u.Role == RolePrivilegedUser
+}
+
+// CanAccessAdminPanel 判断是否可进入管理面板（完整管理员或特权用户）。
+// 管理面板内部的资源级隔离由 PrivilegedUserScope 中间件与各 handler/service 保证。
+func (u *User) CanAccessAdminPanel() bool {
+	return u.IsAdmin() || u.IsPrivilegedUser()
+}
+
 func (u *User) IsActive() bool {
 	return u.Status == StatusActive
 }

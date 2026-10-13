@@ -31,8 +31,8 @@
 
     <!-- Navigation -->
     <nav ref="sidebarNavRef" class="sidebar-nav scrollbar-hide">
-      <!-- Admin View: Admin menu first, then personal menu -->
-      <template v-if="isAdmin">
+      <!-- Admin View: Admin menu first, then personal menu (admin + privileged_user) -->
+      <template v-if="authStore.canAccessAdmin">
         <!-- Admin Section -->
         <div class="sidebar-section">
           <template v-for="item in adminNavItems" :key="item.path">
@@ -252,7 +252,7 @@ const isAdmin = computed(() => authStore.isAdmin)
 const sidebarNavRef = ref<HTMLElement | null>(null)
 const isDark = ref(document.documentElement.classList.contains('dark'))
 
-const homePath = computed(() => (isAdmin.value ? '/admin/dashboard' : '/dashboard'))
+const homePath = computed(() => (authStore.canAccessAdmin ? '/admin/dashboard' : '/dashboard'))
 
 // Per-group expand/collapse overrides. A group with no entry follows the
 // automatic behavior (expanded while the active route is one of its children);
@@ -778,9 +778,13 @@ const customMenuItemsForAdmin = computed(() => {
     .sort((a, b) => a.sort_order - b.sort_order)
 })
 
+// 特权用户（privileged_user）可见的管理端导航：仪表盘、分组、账号、用量记录。
+// 其余管理页（用户/设置/运维/支付等）后端按 404 拒绝，导航也相应隐藏。
+const privilegedAdminNavPaths = new Set(['/admin/dashboard', '/admin/groups', '/admin/accounts', '/admin/usage'])
+
 // Admin navigation items
 const adminNavItems = computed((): NavItem[] => {
-  const baseItems: NavItem[] = [
+  let baseItems: NavItem[] = [
     { path: '/admin/dashboard', label: t('nav.dashboard'), icon: DashboardIcon },
     { path: '/admin/ops', label: t('nav.ops'), icon: ChartIcon, featureFlag: flagOpsMonitoring },
     { path: '/admin/users', label: t('nav.users'), icon: UsersIcon, hideInSimpleMode: true },
@@ -845,6 +849,16 @@ const adminNavItems = computed((): NavItem[] => {
     { path: '/admin/audit-logs', label: t('nav.auditLogs'), icon: ShieldIcon, hideInSimpleMode: true }
   ]
 
+  // 特权用户：仅保留允许的管理页入口（含分组的子项过滤）。
+  if (authStore.isPrivilegedUser) {
+    baseItems = baseItems
+      .filter((item) => privilegedAdminNavPaths.has(item.path))
+      .map((item) => ({
+        ...item,
+        children: item.children?.filter((child) => privilegedAdminNavPaths.has(child.path)),
+      }))
+  }
+
   const visible = applyFeatureFlags(baseItems)
 
   // 简单模式下，在系统设置前插入 API密钥
@@ -852,16 +866,21 @@ const adminNavItems = computed((): NavItem[] => {
     const filtered = visible.filter(item => !item.hideInSimpleMode)
     filtered.push({ path: '/keys', label: t('nav.apiKeys'), icon: KeyIcon })
     if (flagMCP()) filtered.push({ path: '/settings/mcp', label: t('mcp.title'), icon: MCPIcon })
-    filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
+    // 系统设置为超管专属，特权用户不展示该入口。
+    if (!authStore.isPrivilegedUser) {
+      filtered.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
+    }
     for (const cm of customMenuItemsForAdmin.value) {
       filtered.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
     }
     return filtered
   }
 
-  visible.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
-  for (const cm of customMenuItemsForAdmin.value) {
-    visible.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
+  if (!authStore.isPrivilegedUser) {
+    visible.push({ path: '/admin/settings', label: t('nav.settings'), icon: CogIcon })
+    for (const cm of customMenuItemsForAdmin.value) {
+      visible.push({ path: `/custom/${cm.id}`, label: cm.label, icon: null, iconSvg: cm.icon_svg })
+    }
   }
   return visible
 })

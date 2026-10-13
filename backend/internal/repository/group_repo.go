@@ -172,6 +172,8 @@ func createGroupRecord(ctx context.Context, client *dbent.Client, groupIn *servi
 	if groupIn.I18n != nil {
 		builder = builder.SetI18n(groupIn.I18n)
 	}
+	// 特权用户自助管理：创建时打上归属标记（平台公共分组为 nil）。
+	builder = builder.SetNillableOwnerUserID(groupIn.OwnerUserID)
 
 	created, err := builder.Save(ctx)
 	if err != nil {
@@ -342,7 +344,9 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 		SetPeakRateMultiplier(groupIn.PeakRateMultiplier).
 		SetProfitControlEnabled(groupIn.ProfitControlEnabled).
 		SetProfitMinMargin(groupIn.ProfitMinMargin).
-		SetProfitSafetyBuffer(groupIn.ProfitSafetyBuffer)
+		SetProfitSafetyBuffer(groupIn.ProfitSafetyBuffer).
+		// 归属列透传：service 层加载原记录后回写，正常流程不会变更归属。
+		SetNillableOwnerUserID(groupIn.OwnerUserID)
 
 	// 显式处理可空字段：nil 需要 clear，非 nil 需要 set。
 	if groupIn.DailyLimitUSD != nil {
@@ -783,6 +787,72 @@ func (r *groupRepository) ListActiveByPlatform(ctx context.Context, platform str
 	}
 
 	return outGroups, nil
+}
+
+// ListWithFiltersOwnerScoped 特权用户（privileged_user）自助管理：
+// 在管理员列表过滤条件基础上，仅返回归属 ownerUserID 的分组。
+func (r *groupRepository) ListWithFiltersOwnerScoped(ctx context.Context, params pagination.PaginationParams, platform, status, search string, isExclusive *bool, ownerUserID int64) ([]service.Group, *pagination.PaginationResult, error) {
+	q := r.client.Group.Query().Where(group.OwnerUserID(ownerUserID))
+	return r.listWithFiltersQuery(ctx, q, params, platform, status, search, isExclusive)
+}
+
+// ListActiveOwnerScoped 特权用户下拉数据：仅返回其名下的启用分组。
+func (r *groupRepository) ListActiveOwnerScoped(ctx context.Context, ownerUserID int64) ([]service.Group, error) {
+	return r.listActiveGroups(ctx, func(q *dbent.GroupQuery) *dbent.GroupQuery {
+		return q.Where(group.StatusEQ(service.StatusActive), group.OwnerUserID(ownerUserID))
+	})
+}
+
+// ListActiveByPlatformOwnerScoped 特权用户下拉数据：按平台过滤其名下的启用分组。
+func (r *groupRepository) ListActiveByPlatformOwnerScoped(ctx context.Context, platform string, ownerUserID int64) ([]service.Group, error) {
+	return r.listActiveGroups(ctx, func(q *dbent.GroupQuery) *dbent.GroupQuery {
+		return q.Where(group.StatusEQ(service.StatusActive), group.PlatformEQ(platform), group.OwnerUserID(ownerUserID))
+	})
+}
+
+func (r *groupRepository) listActiveGroups(ctx context.Context, apply func(*dbent.GroupQuery) *dbent.GroupQuery) ([]service.Group, error) {
+	q := apply(r.client.Group.Query()).
+		Order(dbent.Asc(group.FieldSortOrder), dbent.Asc(group.FieldID))
+	groups, err := q.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	groupIDs := make([]int64, 0, len(groups))
+	outGroups := make([]service.Group, 0, len(groups))
+	for i := range groups {
+		g := groupEntityToService(groups[i])
+		outGroups = append(outGroups, *g)
+		groupIDs = append(groupIDs, g.ID)
+	}
+
+	counts, err := r.loadAccountCounts(ctx, groupIDs)
+	if err == nil {
+		for i := range outGroups {
+			c := counts[outGroups[i].ID]
+			outGroups[i].AccountCount = c.Total
+			outGroups[i].ActiveAccountCount = c.Active
+			outGroups[i].RateLimitedAccountCount = c.RateLimited
+		}
+	}
+
+	return outGroups, nil
+}
+
+// GetOwnerID 返回分组归属用户 ID（特权用户自助管理用）。
+// 资源不存在（含软删）时返回 (nil, nil)，由调用方按不可访问处理。
+func (r *groupRepository) GetOwnerID(ctx context.Context, id int64) (*int64, error) {
+	m, err := r.client.Group.Query().
+		Where(group.IDEQ(id)).
+		Select(group.FieldOwnerUserID).
+		Only(ctx)
+	if err != nil {
+		if dbent.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return m.OwnerUserID, nil
 }
 
 func (r *groupRepository) ExistsByName(ctx context.Context, name string) (bool, error) {

@@ -84,6 +84,12 @@ func (h *AccountHandler) SetOpenCodeGoUsageService(usage *service.OpenCodeGoUsag
 	h.opencodeGoUsage = usage
 }
 
+// LookupOwnerID 返回账号的归属用户 ID（privileged_user 资源隔离中间件用）。
+// 资源不存在（含软删）返回 (nil, nil)。
+func (h *AccountHandler) LookupOwnerID(ctx context.Context, id int64) (*int64, error) {
+	return h.adminService.GetAccountOwnerID(ctx, id)
+}
+
 // NewAccountHandler creates a new admin account handler
 func NewAccountHandler(
 	adminService service.AdminService,

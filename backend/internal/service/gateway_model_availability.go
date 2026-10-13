@@ -86,7 +86,7 @@ func (s *GatewayService) DiagnoseModelAvailabilityForPlatform(
 		if groupID == nil && s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
 			includeGrouped = true
 		}
-	} else if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	} else if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && (s.cfg.SimpleModeUsesSharedAccountPool() || groupID == nil) {
 		queryGroupID = nil
 		includeGrouped = true
 	}

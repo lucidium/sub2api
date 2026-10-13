@@ -758,7 +758,7 @@ func (s *SchedulerSnapshotService) handleAccountEvent(ctx context.Context, accou
 }
 
 func (s *SchedulerSnapshotService) handleGroupEvent(ctx context.Context, groupID *int64, seen map[batchSeenKey]struct{}) error {
-	if groupID == nil || *groupID <= 0 || s.isRunModeSimple() {
+	if groupID == nil || *groupID <= 0 || s.simpleModeUsesSharedPool() {
 		return nil
 	}
 	if seen != nil {
@@ -790,7 +790,7 @@ func (s *SchedulerSnapshotService) reconcileGroupLifecycle(ctx context.Context, 
 // active 仅 Reopen canonical bucket；missing/inactive 同时 Retire canonical 与已登记历史 bucket；
 // group event 路径只有在权威决策和后续重建全部成功后才会标记 seen。
 func (s *SchedulerSnapshotService) prepareGroupLifecycle(ctx context.Context, groupID int64, knownHistorical []SchedulerBucket) (plan schedulerGroupLifecyclePlan, retErr error) {
-	if groupID <= 0 || s.isRunModeSimple() {
+	if groupID <= 0 || s.simpleModeUsesSharedPool() {
 		return schedulerGroupLifecyclePlan{}, nil
 	}
 	if s.cache == nil || s.groupRepo == nil {
@@ -1128,7 +1128,7 @@ func (s *SchedulerSnapshotService) rebuildFullSnapshot(ctx context.Context, reas
 	}
 	registered = dedupeBuckets(registered)
 
-	if s.isRunModeSimple() {
+	if s.simpleModeUsesSharedPool() {
 		canonical := schedulerCanonicalBuckets(0)
 		captured, err := s.captureFullRebuildCanonicalTasks(ctx, canonical)
 		if err != nil {
@@ -1544,7 +1544,7 @@ func (s *SchedulerSnapshotService) loadAccountsFromDB(ctx context.Context, bucke
 		return nil, ErrSchedulerCacheNotReady
 	}
 	var groupID *int64
-	if !s.isRunModeSimple() && bucket.GroupID > 0 {
+	if !s.simpleModeUsesSharedPool() && bucket.GroupID > 0 {
 		groupID = &bucket.GroupID
 	}
 	platforms := []string{bucket.Platform}
@@ -1600,7 +1600,7 @@ func (s *SchedulerSnapshotService) bucketFor(groupID *int64, platform string, mo
 }
 
 func (s *SchedulerSnapshotService) normalizeGroupID(groupID *int64) int64 {
-	if s.isRunModeSimple() {
+	if s.simpleModeUsesSharedPool() {
 		return 0
 	}
 	if groupID == nil || *groupID <= 0 {
@@ -1610,7 +1610,7 @@ func (s *SchedulerSnapshotService) normalizeGroupID(groupID *int64) int64 {
 }
 
 func (s *SchedulerSnapshotService) normalizeGroupIDs(groupIDs []int64) []int64 {
-	if s.isRunModeSimple() {
+	if s.simpleModeUsesSharedPool() {
 		return []int64{0}
 	}
 	if len(groupIDs) == 0 {
@@ -1682,6 +1682,16 @@ func (s *SchedulerSnapshotService) withSharedFallbackTimeout(ctx context.Context
 
 func (s *SchedulerSnapshotService) isRunModeSimple() bool {
 	return s.cfg != nil && s.cfg.RunMode == config.RunModeSimple
+}
+
+// simpleModeUsesSharedPool reports whether the snapshot service must keep the
+// legacy simple-mode bucket topology: all group IDs normalized to bucket 0 and
+// group lifecycle reconciliation disabled. With simple mode +
+// SimpleMode.RespectGroupScheduling the service uses the standard topology
+// (buckets keyed by real group IDs); bucket group 0 then still serves
+// ungrouped keys with the platform-wide pool (see loadAccountsFromDB).
+func (s *SchedulerSnapshotService) simpleModeUsesSharedPool() bool {
+	return s.cfg != nil && s.cfg.SimpleModeUsesSharedAccountPool()
 }
 
 func (s *SchedulerSnapshotService) outboxPollInterval() time.Duration {
