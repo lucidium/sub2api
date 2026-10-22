@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -49,6 +50,7 @@ func TestAdminComplianceGuardBlocksAdminRouteWhenMissing(t *testing.T) {
 	router := gin.New()
 	router.Use(func(c *gin.Context) {
 		c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
+		c.Set(string(ContextKeyUserRole), service.RoleAdmin)
 		c.Next()
 	})
 	router.Use(AdminComplianceGuard(svc))
@@ -62,6 +64,68 @@ func TestAdminComplianceGuardBlocksAdminRouteWhenMissing(t *testing.T) {
 
 	require.Equal(t, http.StatusLocked, w.Code)
 	require.Contains(t, w.Body.String(), "ADMIN_COMPLIANCE_ACK_REQUIRED")
+}
+
+func TestAdminComplianceGuardPassesAcknowledgedAdmin(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	acked := fmt.Sprintf(`{"version":%q}`, service.AdminComplianceVersion)
+	svc := service.NewSettingService(&complianceGuardRepoStub{
+		values: map[string]string{"admin_compliance_acknowledgement:1": acked},
+	}, &config.Config{})
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(string(ContextKeyUser), AuthSubject{UserID: 1})
+		c.Set(string(ContextKeyUserRole), service.RoleAdmin)
+		c.Next()
+	})
+	router.Use(AdminComplianceGuard(svc))
+	router.GET("/api/v1/admin/users", func(c *gin.Context) {
+		c.String(http.StatusOK, "ok")
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/users", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	require.Equal(t, "ok", w.Body.String())
+}
+
+func TestAdminComplianceGuardSkipsNonAdminRoles(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	// 未确认过合规的普通/特权角色不得被 423 锁死：前端只为 admin 弹出合规对话框。
+	svc := service.NewSettingService(&complianceGuardRepoStub{}, &config.Config{})
+
+	roles := []struct {
+		name string
+		role string
+	}{
+		{name: "privileged_user", role: service.RolePrivilegedUser},
+		{name: "regular_user", role: service.RoleUser},
+	}
+
+	for _, tc := range roles {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Set(string(ContextKeyUser), AuthSubject{UserID: 2})
+				c.Set(string(ContextKeyUserRole), tc.role)
+				c.Next()
+			})
+			router.Use(AdminComplianceGuard(svc))
+			router.GET("/api/v1/admin/accounts", func(c *gin.Context) {
+				c.String(http.StatusOK, "ok")
+			})
+
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/accounts", nil)
+			w := httptest.NewRecorder()
+			router.ServeHTTP(w, req)
+
+			require.Equal(t, http.StatusOK, w.Code)
+			require.Equal(t, "ok", w.Body.String())
+		})
+	}
 }
 
 func TestAdminComplianceGuardBypassesComplianceEndpoint(t *testing.T) {

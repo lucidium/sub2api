@@ -141,6 +141,14 @@ func classifyPrivilegedAdminPath(routePattern string) (privilegedPathDecision, s
 		return classifyPrivilegedSubPath(segments[1:], "id", privilegedPathCheckAccountOwner, privilegedAccountStaticSubPaths)
 	case "groups":
 		return classifyPrivilegedSubPath(segments[1:], "id", privilegedPathCheckGroupOwner, privilegedGroupStaticSubPaths)
+	case "proxies":
+		// 代理只读可见：账号创建/编辑表单下拉依赖 GET /admin/proxies/all，
+		// 代理无归属概念，全部可见。集合级创建（POST /proxies）、:id 增删改查、
+		// /data 导入导出、/:id/test 等运维写操作保持仅管理员。
+		if len(segments) == 2 && segments[1] == "all" {
+			return privilegedPathAllow, ""
+		}
+		return privilegedPathDeny, ""
 	case "openai":
 		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedOpenAIStaticSubPaths)
 	case "gemini":
