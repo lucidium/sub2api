@@ -140,9 +140,41 @@ func classifyPrivilegedAdminPath(routePattern string) (privilegedPathDecision, s
 		return classifyPrivilegedSubPath(segments[1:], "id", privilegedPathCheckAccountOwner, privilegedAccountStaticSubPaths)
 	case "groups":
 		return classifyPrivilegedSubPath(segments[1:], "id", privilegedPathCheckGroupOwner, privilegedGroupStaticSubPaths)
+	case "openai":
+		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedOpenAIStaticSubPaths)
+	case "gemini":
+		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedGeminiStaticSubPaths)
+	case "antigravity":
+		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedAntigravityStaticSubPaths)
+	case "grok":
+		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedGrokStaticSubPaths)
+	case "cn-providers":
+		return classifyPrivilegedPlatformSubPath(segments[1:], privilegedCNProviderStaticSubPaths)
 	default:
 		return privilegedPathDeny, ""
 	}
+}
+
+// classifyPrivilegedPlatformSubPath 判定平台专属管理路由（openai/gemini/antigravity/grok/cn-providers）。
+//
+//   - `accounts/:id/...` 账号级子路由做归属校验（与 /admin/accounts/:id/* 行为一致，
+//     不存在/未指定归属/归属他人统一 404）；
+//   - 白名单内的会话级 OAuth 端点（授权、重新授权、由 OAuth/SSO/PAT 创建账号——
+//     创建走 CreateAccount，会打上调用者的 owner_user_id）放行；
+//   - 其余平台级端点（grok oauth/reconcile、runtime-sanity 等）一律 404。
+func classifyPrivilegedPlatformSubPath(rest []string, staticAllow map[string]bool) (privilegedPathDecision, string) {
+	if len(rest) == 0 {
+		return privilegedPathDeny, ""
+	}
+	// 账号级平台端点（如 /admin/openai/accounts/:id/refresh）：按账号归属校验。
+	if len(rest) >= 2 && rest[0] == "accounts" && strings.HasPrefix(rest[1], ":") {
+		return privilegedPathCheckAccountOwner, strings.TrimPrefix(rest[1], ":")
+	}
+	joined := strings.Join(rest, "/")
+	if staticAllow[joined] {
+		return privilegedPathAllow, ""
+	}
+	return privilegedPathDeny, ""
 }
 
 func classifyPrivilegedSubPath(rest []string, idParam string, ownerCheck privilegedPathDecision, staticAllow map[string]bool) (privilegedPathDecision, string) {
@@ -190,3 +222,49 @@ var privilegedGroupStaticSubPaths = map[string]bool{
 	"capacity-summary": true,
 	"live-capability":  true,
 }
+
+// privilegedOpenAIStaticSubPaths 允许特权用户访问的 OpenAI 平台静态子路由：
+// OAuth 授权/换码/刷新令牌校验入口（账号创建/重新授权均依赖），
+// 以及由 OAuth / Codex PAT 创建账号（CreateAccount 会打上 owner_user_id）。
+// 账号级子路由（accounts/:id/refresh、quota、reset-quota、referrals 等）
+// 走 classifyPrivilegedPlatformSubPath 的归属校验分支。
+var privilegedOpenAIStaticSubPaths = map[string]bool{
+	"generate-auth-url":     true,
+	"exchange-code":         true,
+	"refresh-token":         true,
+	"create-from-oauth":     true,
+	"create-from-codex-pat": true,
+}
+
+// privilegedGeminiStaticSubPaths 允许特权用户访问的 Gemini 平台静态子路由（OAuth 授权流程）。
+var privilegedGeminiStaticSubPaths = map[string]bool{
+	"oauth/auth-url":      true,
+	"oauth/exchange-code": true,
+	"oauth/capabilities":  true,
+}
+
+// privilegedAntigravityStaticSubPaths 允许特权用户访问的 Antigravity 平台静态子路由（OAuth 授权流程）。
+var privilegedAntigravityStaticSubPaths = map[string]bool{
+	"oauth/auth-url":      true,
+	"oauth/exchange-code": true,
+	"oauth/refresh-token": true,
+}
+
+// privilegedGrokStaticSubPaths 允许特权用户访问的 Grok 平台静态子路由：
+// OAuth 授权/换码/刷新令牌/SSO/密码换令牌入口，以及由 OAuth/SSO 创建账号。
+// 平台级运维端点（oauth/reconcile、runtime-sanity）保持仅管理员。
+var privilegedGrokStaticSubPaths = map[string]bool{
+	"oauth/capabilities":      true,
+	"oauth/auth-url":          true,
+	"oauth/exchange-code":     true,
+	"oauth/refresh-token":     true,
+	"oauth/sso-token":         true,
+	"oauth/password":          true,
+	"oauth/create-from-oauth": true,
+	"sso-to-oauth":            true,
+}
+
+// privilegedCNProviderStaticSubPaths 国产供应商（kimi/zhipu/deepseek）管理子路由。
+// 仅有账号级只读额度/余额查询（accounts/:id/quota|balance），全部走归属校验分支；
+// 目前没有需要放行的静态子路由。
+var privilegedCNProviderStaticSubPaths = map[string]bool{}
