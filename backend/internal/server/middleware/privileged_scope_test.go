@@ -25,6 +25,12 @@ func TestClassifyPrivilegedAdminPath(t *testing.T) {
 		{name: "accounts_oauth_entry_allowed", routePattern: "/api/v1/admin/accounts/generate-auth-url", wantDecision: privilegedPathAllow},
 		{name: "accounts_id_owner_check", routePattern: "/api/v1/admin/accounts/:id/apply-oauth-credentials", wantDecision: privilegedPathCheckAccountOwner, wantIDParam: "id"},
 		{name: "groups_id_owner_check", routePattern: "/api/v1/admin/groups/:id", wantDecision: privilegedPathCheckGroupOwner, wantIDParam: "id"},
+		{name: "groups_all_allowed", routePattern: "/api/v1/admin/groups/all", wantDecision: privilegedPathAllow},
+		{name: "proxies_all_allowed", routePattern: "/api/v1/admin/proxies/all", wantDecision: privilegedPathAllow},
+		{name: "proxies_collection_denied", routePattern: "/api/v1/admin/proxies", wantDecision: privilegedPathDeny},
+		{name: "proxies_id_denied", routePattern: "/api/v1/admin/proxies/:id", wantDecision: privilegedPathDeny},
+		{name: "proxies_id_test_denied", routePattern: "/api/v1/admin/proxies/:id/test", wantDecision: privilegedPathDeny},
+		{name: "proxies_data_denied", routePattern: "/api/v1/admin/proxies/data", wantDecision: privilegedPathDeny},
 		{name: "batch_ops_denied", routePattern: "/api/v1/admin/accounts/batch-delete", wantDecision: privilegedPathDeny},
 		{name: "users_denied", routePattern: "/api/v1/admin/users", wantDecision: privilegedPathDeny},
 		{name: "non_admin_route_passthrough", routePattern: "/api/v1/user/keys", wantDecision: privilegedPathAllow},
@@ -124,6 +130,10 @@ func TestPrivilegedUserScopePlatformOAuthRoutes(t *testing.T) {
 		r.GET("/api/v1/admin/grok/accounts/:id/quota", handle)
 		r.POST("/api/v1/admin/grok/oauth/reconcile", handle)
 		r.GET("/api/v1/admin/cn-providers/accounts/:id/quota", handle)
+		r.GET("/api/v1/admin/proxies/all", handle)
+		r.POST("/api/v1/admin/proxies", handle)
+		r.GET("/api/v1/admin/proxies/:id", handle)
+		r.GET("/api/v1/admin/groups/all", handle)
 		return r
 	}
 
@@ -148,6 +158,10 @@ func TestPrivilegedUserScopePlatformOAuthRoutes(t *testing.T) {
 		{name: "grok_reconcile_still_denied", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodPost, path: "/api/v1/admin/grok/oauth/reconcile", wantStatus: http.StatusNotFound},
 		{name: "cn_provider_owned_quota_allowed", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodGet, path: "/api/v1/admin/cn-providers/accounts/101/quota", wantStatus: http.StatusOK},
 		{name: "cn_provider_orphan_quota_denied", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodGet, path: "/api/v1/admin/cn-providers/accounts/202/quota", wantStatus: http.StatusNotFound},
+		{name: "proxies_all_dropdown_allowed", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodGet, path: "/api/v1/admin/proxies/all", wantStatus: http.StatusOK},
+		{name: "proxies_create_denied", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodPost, path: "/api/v1/admin/proxies", wantStatus: http.StatusNotFound},
+		{name: "proxies_get_by_id_denied", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodGet, path: "/api/v1/admin/proxies/3", wantStatus: http.StatusNotFound},
+		{name: "groups_all_dropdown_allowed", role: service.RolePrivilegedUser, userID: privilegedUserID, method: http.MethodGet, path: "/api/v1/admin/groups/all", wantStatus: http.StatusOK},
 		{name: "admin_role_unaffected_for_grok_reconcile", role: service.RoleAdmin, userID: 1, method: http.MethodPost, path: "/api/v1/admin/grok/oauth/reconcile", wantStatus: http.StatusOK},
 	}
 

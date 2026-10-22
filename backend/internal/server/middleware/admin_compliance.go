@@ -22,6 +22,14 @@ func AdminComplianceGuard(settingService *service.SettingService) gin.HandlerFun
 			return
 		}
 
+		// 合规确认仅面向完整管理员（含 admin API key 认证注入的 admin 角色）。
+		// privileged_user 等其他角色不做管理员合规确认：前端只为 admin 弹出
+		// 合规对话框，若在此对其强制要求，会将其所有管理面板请求锁死在 423。
+		if role, ok := GetUserRoleFromContext(c); !ok || role != service.RoleAdmin {
+			c.Next()
+			return
+		}
+
 		acknowledged, err := settingService.IsAdminComplianceAcknowledged(c.Request.Context(), subject.UserID)
 		if err != nil {
 			AbortWithError(c, http.StatusInternalServerError, "INTERNAL_ERROR", "Internal server error")
