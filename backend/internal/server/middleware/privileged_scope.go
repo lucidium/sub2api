@@ -118,7 +118,8 @@ func classifyPrivilegedAdminPath(routePattern string) (privilegedPathDecision, s
 	const adminPrefix = "/api/v1/admin/"
 	trimmed := strings.TrimPrefix(routePattern, adminPrefix)
 	if trimmed == routePattern {
-		return privilegedPathDeny, ""
+		// 非管理路由（防御分支）：交由后续权限体系处理。
+		return privilegedPathAllow, ""
 	}
 	segments := strings.Split(strings.Trim(trimmed, "/"), "/")
 	if len(segments) == 0 || segments[0] == "" {
